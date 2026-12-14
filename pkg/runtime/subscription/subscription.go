@@ -246,23 +246,9 @@ func New(opts Options) (*Subscription, error) {
 				cloudEvent[diagConsts.BaggageHeader] = baggage
 			}
 
-			data, err = json.Marshal(cloudEvent)
-			if err != nil {
-				log.Errorf("error serializing cloud event in pubsub %s and topic %s: %s", name, msgTopic, err)
-
-				if route.DeadLetterTopic != "" {
-					dlqErr := s.sendToDeadLetter(ctx, name, msg, route.DeadLetterTopic)
-					if dlqErr == nil {
-						// dlq has been configured and message is successfully sent to dlq.
-						diag.DefaultComponentMonitoring.PubsubIngressEvent(ctx, name, strings.ToLower(string(contribpubsub.Drop)), "", msgTopic, 0)
-						return nil
-					}
-				}
-
-				diag.DefaultComponentMonitoring.PubsubIngressEvent(ctx, name, strings.ToLower(string(contribpubsub.Retry)), "", msgTopic, 0)
-
-				return err
-			}
+			// Keep the broker bytes unchanged for raw subscriptions. The
+			// synthetic CloudEvent above is used only for routing and tracing.
+			data = msg.Data
 		case contribContenttype.IsBinaryContentType(contentType):
 			cloudEvent = make(map[string]any)
 			// Reconstruct CloudEvent from metadata
@@ -374,6 +360,7 @@ func New(opts Options) (*Subscription, error) {
 		sm := &rtpubsub.SubscribedMessage{
 			CloudEvent:        cloudEvent,
 			Data:              data,
+			RawPayload:        rawPayload,
 			Topic:             msgTopic,
 			SubscriptionTopic: s.topic,
 			Metadata:          msg.Metadata,

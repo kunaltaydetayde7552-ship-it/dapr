@@ -92,6 +92,10 @@ type (
 	SubscribedMessage struct {
 		CloudEvent map[string]any
 		Data       []byte
+		// RawPayload indicates that Data must be delivered without a
+		// CloudEvents envelope. CloudEvent is still populated for routing and
+		// tracing metadata.
+		RawPayload bool
 		// Topic is the topic the message arrived on.
 		Topic string
 		// SubscriptionTopic is the topic the subscription was created with. It
@@ -358,7 +362,13 @@ func GRPCEnvelopeFromSubscriptionMessage(ctx context.Context, msg *SubscribedMes
 		Path:            msg.Path,
 	}
 
-	if data, ok := cloudEvent[contribpubsub.DataBase64Field]; ok && data != nil {
+	if msg.RawPayload {
+		envelope.DataContentType = msg.Metadata["content-type"]
+		if envelope.DataContentType == "" {
+			envelope.DataContentType = contenttype.JSONContentType
+		}
+		envelope.Data = msg.Data
+	} else if data, ok := cloudEvent[contribpubsub.DataBase64Field]; ok && data != nil {
 		if dataAsString, ok := data.(string); ok {
 			decoded, decodeErr := base64.StdEncoding.DecodeString(dataAsString)
 			if decodeErr != nil {

@@ -76,10 +76,18 @@ func (h *http) Deliver(ctx context.Context, msg *pubsub.SubscribedMessage) error
 
 	var span trace.Span
 
+	contentType := contenttype.CloudEventContentType
+	if msg.RawPayload {
+		contentType = contenttype.JSONContentType
+		if rawContentType := msg.Metadata["content-type"]; rawContentType != "" {
+			contentType = rawContentType
+		}
+	}
+
 	req := invokev1.NewInvokeMethodRequest(msg.Path).
 		WithHTTPExtension(nethttp.MethodPost, "").
 		WithRawDataBytes(msg.Data).
-		WithContentType(contenttype.CloudEventContentType).
+		WithContentType(contentType).
 		WithCustomHTTPMetadata(msg.Metadata)
 	defer req.Close()
 

@@ -92,12 +92,10 @@ func TestTracingOnNewPublishedMessage(t *testing.T) {
 			assert.Contains(t, reqMetadata["orders"][contribpubsub.TraceStateField], tracestate)
 
 			if rawPayload {
-				assert.Contains(t, string(reqs["orders"]), `{"data_base64":"eyJvcmRlcklkIjoiMSJ9"`)
-				// traceparent also included as part of a CloudEvent
-				assert.Contains(t, string(reqs["orders"]), traceparent)
-				assert.Contains(t, string(reqs["orders"]), tracestate)
-				// traceid is superseded by traceparent
-				assert.NotContains(t, string(reqs["orders"]), traceid)
+				// rawPayload delivers the broker bytes unchanged rather than a
+				// synthetic CloudEvents envelope.
+				assert.Equal(t, `{"orderId":"1"}`, string(reqs["orders"]))
+				assert.NotContains(t, string(reqs["orders"]), "data_base64")
 			} else {
 				assert.Contains(t, string(reqs["orders"]), `{"orderId":"1"}`)
 			}
