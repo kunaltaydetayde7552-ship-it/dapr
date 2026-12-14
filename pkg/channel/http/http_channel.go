@@ -663,14 +663,18 @@ func (h *Channel) constructRequest(ctx context.Context, req *invokev1.InvokeMeth
 	}
 
 	// HTTP client needs to inject traceparent header for proper tracing stack.
-	span := diagUtils.SpanFromContext(ctx)
-	if span.SpanContext().HasTraceID() {
-		tp := diag.SpanContextToW3CString(span.SpanContext())
-		channelReq.Header.Set("traceparent", tp)
-	}
-	ts := diag.TraceStateToW3CString(span.SpanContext())
-	if ts != "" {
-		channelReq.Header.Set("tracestate", ts)
+	// Preserve an explicitly supplied propagation header: input bindings can carry
+	// trace context owned by an external producer, and replacing its span ID with
+	// the sidecar callback span breaks end-to-end correlation.
+	if channelReq.Header.Get("traceparent") == "" {
+		span := diagUtils.SpanFromContext(ctx)
+		if span.SpanContext().HasTraceID() {
+			tp := diag.SpanContextToW3CString(span.SpanContext())
+			channelReq.Header.Set("traceparent", tp)
+			if ts := diag.TraceStateToW3CString(span.SpanContext()); ts != "" {
+				channelReq.Header.Set("tracestate", ts)
+			}
+		}
 	}
 	if b := baggage.FromContext(ctx); b.Len() > 0 {
 		channelReq.Header.Set(diagConsts.BaggageHeader, b.String())

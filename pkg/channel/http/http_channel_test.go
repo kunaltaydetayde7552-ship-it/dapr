@@ -28,6 +28,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel/baggage"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	compapi "github.com/dapr/dapr/pkg/apis/components/v1alpha1"
@@ -984,6 +985,26 @@ func TestConstructRequestInjectsBaggage(t *testing.T) {
 	channelReq, err := c.constructRequest(ctx, req, "")
 	require.NoError(t, err)
 	assert.Equal(t, "key=value", channelReq.Header.Get("baggage"))
+}
+
+func TestConstructRequestPreservesSuppliedTraceContext(t *testing.T) {
+	tp := "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
+	ts := "vendor=abc"
+	provider := sdktrace.NewTracerProvider(sdktrace.WithSampler(sdktrace.AlwaysSample()))
+	t.Cleanup(func() { _ = provider.Shutdown(t.Context()) })
+	ctx, span := provider.Tracer("test").Start(t.Context(), "callback")
+	defer span.End()
+
+	c := Channel{baseAddress: "http://localhost", compStore: compstore.New()}
+	req := invokev1.NewInvokeMethodRequest("method").
+		WithHTTPExtension(http.MethodPost, "").
+		WithMetadata(map[string][]string{"traceparent": {tp}, "tracestate": {ts}})
+	defer req.Close()
+
+	channelReq, err := c.constructRequest(ctx, req, "")
+	require.NoError(t, err)
+	assert.Equal(t, tp, channelReq.Header.Get("traceparent"))
+	assert.Equal(t, ts, channelReq.Header.Get("tracestate"))
 }
 
 func TestConcurrencyLimiterContext(t *testing.T) {

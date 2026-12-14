@@ -453,12 +453,22 @@ func (a *api) onOutputBindingMessage(w nethttp.ResponseWriter, r *nethttp.Reques
 		if req.Metadata == nil {
 			req.Metadata = map[string]string{}
 		}
-		// if sc is not empty context, set traceparent Header.
+		// Preserve propagation headers supplied by the caller. They may belong to
+		// an external producer and must not be replaced by the sidecar span.
 		if !sc.Equal(trace.SpanContext{}) {
-			req.Metadata[traceparentHeader] = diag.SpanContextToW3CString(sc)
-		}
-		if sc.TraceState().Len() > 0 {
-			req.Metadata[tracestateHeader] = diag.TraceStateToW3CString(sc)
+			callerTraceparent := false
+			for key := range req.Metadata {
+				if strings.EqualFold(key, traceparentHeader) {
+					callerTraceparent = true
+					break
+				}
+			}
+			if !callerTraceparent {
+				req.Metadata[traceparentHeader] = diag.SpanContextToW3CString(sc)
+				if sc.TraceState().Len() > 0 {
+					req.Metadata[tracestateHeader] = diag.TraceStateToW3CString(sc)
+				}
+			}
 		}
 	}
 

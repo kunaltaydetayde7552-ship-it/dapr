@@ -1032,6 +1032,7 @@ func TestV1OutputBindingsEndpoints(t *testing.T) {
 
 func TestV1OutputBindingsEndpointsWithTracer(t *testing.T) {
 	buffer := ""
+	var receivedMetadata map[string]string
 	spec := config.TracingSpec{SamplingRate: "1"}
 
 	createExporters(&buffer)
@@ -1039,6 +1040,7 @@ func TestV1OutputBindingsEndpointsWithTracer(t *testing.T) {
 	testAPI := &api{
 		healthz: healthz.New(),
 		sendToOutputBindingFn: func(ctx context.Context, name string, req *bindings.InvokeRequest) (*bindings.InvokeResponse, error) {
+			receivedMetadata = req.Metadata
 			return nil, nil
 		},
 		tracingSpec: spec,
@@ -1052,6 +1054,25 @@ func TestV1OutputBindingsEndpointsWithTracer(t *testing.T) {
 		})
 		return f
 	}
+
+	t.Run("preserves caller supplied trace context metadata", func(t *testing.T) {
+		receivedMetadata = nil
+		apiPath := apiVersionV1 + "/bindings/testbinding"
+		req := OutputBindingRequest{
+			Metadata: map[string]string{
+				"traceparent": "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01",
+				"tracestate":  "vendor=abc",
+			},
+			Data: "fake output",
+		}
+		b, err := json.Marshal(&req)
+		require.NoError(t, err)
+		resp := fakeServer(t).DoRequest("POST", apiPath, b, nil)
+		require.Equal(t, 204, resp.StatusCode)
+		require.NotNil(t, receivedMetadata)
+		assert.Equal(t, req.Metadata["traceparent"], receivedMetadata["traceparent"])
+		assert.Equal(t, req.Metadata["tracestate"], receivedMetadata["tracestate"])
+	})
 
 	t.Run("Invoke output bindings - 204 OK", func(t *testing.T) {
 		apiPath := apiVersionV1 + "/bindings/testbinding"
