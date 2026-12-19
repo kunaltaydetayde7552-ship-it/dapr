@@ -25,6 +25,7 @@ import (
 	"github.com/dapr/dapr/pkg/actors/callbackstream"
 	"github.com/dapr/dapr/pkg/actors/hostconfig"
 	grpcchannel "github.com/dapr/dapr/pkg/channel/grpc"
+	httpchannel "github.com/dapr/dapr/pkg/channel/http"
 	"github.com/dapr/dapr/pkg/config"
 	runtimev1pb "github.com/dapr/dapr/pkg/proto/runtime/v1"
 	"github.com/dapr/kit/concurrency"
@@ -37,7 +38,7 @@ import (
 // pairs with daprd. Apps using this RPC do not need to expose a server
 // port for actor callbacks.
 func (a *api) SubscribeActorEventsAlpha1(stream runtimev1pb.Dapr_SubscribeActorEventsAlpha1Server) error {
-	mgr := a.actorCallbackStream()
+	mgr := a.actorCallbackStream(stream.Context())
 	if mgr == nil {
 		return status.Error(codes.FailedPrecondition, "actor callback streaming requires a gRPC app channel")
 	}
@@ -189,7 +190,7 @@ func sendLoop(
 // channel exists at all (daprd was started without an app-port) the
 // runtime-owned manager is used directly: the callback stream is the
 // app's only connection to daprd and no app port is required.
-func (a *api) actorCallbackStream() *callbackstream.Manager {
+func (a *api) actorCallbackStream(ctx context.Context) *callbackstream.Manager {
 	if a.channels == nil {
 		return nil
 	}
@@ -198,10 +199,34 @@ func (a *api) actorCallbackStream() *callbackstream.Manager {
 		return a.channels.ActorCallbackStream()
 	}
 	gc, ok := ch.(*grpcchannel.Channel)
-	if !ok {
+	if ok {
+		return gc.ActorCallbackStream()
+	}
+	if _, ok := ch.(*httpchannel.Channel); !ok {
 		return nil
 	}
-	return gc.ActorCallbackStream()
+
+	// An HTTP app channel may still host actors through the app-initiated
+	// callback stream when its /dapr/config endpoint advertises no actor
+	// types. If the endpoint cannot be read, fail closed: registering the
+	// stream could race a later HTTP RegisterHosted call.
+	cfg, err := ch.GetAppConfig(ctx, a.AppID())
+	if err != nil || cfg == nil || applicationConfigHasEntities(cfg) {
+		return nil
+	}
+	return a.channels.ActorCallbackStream()
+}
+
+func applicationConfigHasEntities(cfg *config.ApplicationConfig) bool {
+	if len(cfg.Entities) > 0 {
+		return true
+	}
+	for _, entityCfg := range cfg.EntityConfigs {
+		if len(entityCfg.Entities) > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // initialToAppConfig translates the wire-level registration message into
