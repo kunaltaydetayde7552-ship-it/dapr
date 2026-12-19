@@ -404,6 +404,68 @@ func TestInvokeMethodMiddlewaresPipeline(t *testing.T) {
 	})
 }
 
+func TestGetAppConfigStatusSemantics(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string]struct {
+		status     int
+		body       string
+		wantConfig bool
+		wantErr    bool
+	}{
+		"not found means no HTTP actor config": {
+			status:     http.StatusNotFound,
+			wantConfig: true,
+		},
+		"server failure fails closed": {
+			status:  http.StatusInternalServerError,
+			wantErr: true,
+		},
+		"unauthorized failure fails closed": {
+			status:  http.StatusUnauthorized,
+			wantErr: true,
+		},
+		"forbidden failure fails closed": {
+			status:  http.StatusForbidden,
+			wantErr: true,
+		},
+		"successful empty config is decoded": {
+			status:     http.StatusOK,
+			body:       `{}`,
+			wantConfig: true,
+		},
+	}
+
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(tt.status)
+				_, _ = io.WriteString(w, tt.body)
+			}))
+			defer server.Close()
+
+			c := Channel{
+				baseAddress: server.URL,
+				client:      http.DefaultClient,
+				compStore:   compstore.New(),
+				middleware:  httpMiddleware.New().BuildPipelineFromSpec("test", nil),
+			}
+
+			cfg, err := c.GetAppConfig(t.Context(), "app-1")
+			if tt.wantErr {
+				require.Error(t, err)
+				require.Nil(t, cfg)
+				return
+			}
+			require.NoError(t, err)
+			if tt.wantConfig {
+				require.NotNil(t, cfg)
+			}
+		})
+	}
+}
+
 func TestInvokeMethodHeaders(t *testing.T) {
 	th := &testHeadersHandler{}
 	ctx := t.Context()

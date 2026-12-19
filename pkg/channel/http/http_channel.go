@@ -139,8 +139,15 @@ func (h *Channel) GetAppConfig(ctx context.Context, appID string) (*config.Appli
 
 	var config config.ApplicationConfig
 
-	if resp.Status().GetCode() != http.StatusOK {
+	// A missing /dapr/config endpoint is the only non-success response that
+	// means the application intentionally has no HTTP actor configuration.
+	// Other statuses (including authentication and server failures) must fail
+	// closed so callers do not register a callback stream on an unhealthy app.
+	if resp.Status().GetCode() == codes.NotFound {
 		return &config, nil
+	}
+	if resp.Status().GetCode() != codes.OK {
+		return nil, fmt.Errorf("application config request failed with status code %d (%s)", resp.Status().GetCode(), resp.Status().GetMessage())
 	}
 
 	// Get versioning info, currently only v1 is supported.
