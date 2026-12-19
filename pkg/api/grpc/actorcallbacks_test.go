@@ -172,6 +172,16 @@ func TestActorCallbackStream_HTTPConfigToRuntimeLifecycle(t *testing.T) {
 }
 
 func TestSubscribeActorEventsLifecycleRegistersExactlyOnce(t *testing.T) {
+	var configRequests atomic.Int32
+	app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/dapr/config" {
+			configRequests.Add(1)
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	t.Cleanup(app.Close)
+	appPort := app.Listener.Addr().(*net.TCPAddr).Port
+
 	mgr := callbackstream.NewManager()
 	managerCtx, managerCancel := context.WithCancel(t.Context())
 	managerDone := make(chan struct{})
@@ -185,7 +195,9 @@ func TestSubscribeActorEventsLifecycleRegistersExactlyOnce(t *testing.T) {
 	})
 
 	actorsRuntime := &callbackLifecycleActors{}
-	ch := newCallbackChannels(t, mgr, 0, protocolconfig.HTTPProtocol)
+	// Use a real HTTP app channel so SubscribeActorEventsAlpha1 exercises the
+	// production actorCallbackStream -> GetAppConfig -> callback-manager path.
+	ch := newCallbackChannels(t, mgr, appPort, protocolconfig.HTTPProtocol)
 	a := NewAPI(APIOpts{
 		Universal: universal.New(universal.Options{AppID: "app-1", Actors: actorsRuntime}),
 		Channels:  ch,
@@ -212,6 +224,8 @@ func TestSubscribeActorEventsLifecycleRegistersExactlyOnce(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("callback stream registration acknowledgement not sent")
 	}
+	require.Eventually(t, func() bool { return configRequests.Load() > 0 }, time.Second, 10*time.Millisecond,
+		"stream registration must query the HTTP app config endpoint")
 	require.Eventually(t, mgr.HasConnection, time.Second, 10*time.Millisecond)
 	require.EqualValues(t, 1, actorsRuntime.registerCount.Load(), "stream must register hosted actors once")
 	require.Equal(t, []string{"OrderActor"}, mgr.CurrentConfig().Entities)
